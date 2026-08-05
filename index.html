@@ -17,6 +17,15 @@
   .banner.ok { background: #eef6ee; color: #205b26; border: 1px solid #cfe6cf; font-weight: 400; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th { text-align: left; color: #6b6b66; font-weight: 600; padding: 6px 8px; border-bottom: 1px solid #e3e1dc; }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { color: #1a1a1a; }
+  .filters { margin: 8px 0; display: flex; gap: 6px; flex-wrap: wrap; }
+  .fbtn { padding: 3px 10px; border: 1px solid #ddd; border-radius: 12px; background: #fff; font-size: 12px; cursor: pointer; }
+  .fbtn.on { background: #1a1a1a; color: #fff; border-color: #1a1a1a; }
+  .mark { cursor: pointer; border: none; background: none; font-size: 15px; padding: 0 2px; opacity: .35; }
+  .mark.on { opacity: 1; }
+  tr.rowPASS td { opacity: .45; }
+  tr.rowSTAR td:first-child { border-left: 3px solid #e0a800; }
   td { padding: 6px 8px; border-bottom: 1px solid #efede8; vertical-align: top; }
   .light { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: baseline; }
   .g { background: #2e9e44; } .y { background: #e0a800; } .r { background: #d43c2a; } .gr { background: #b9b7b1; }
@@ -53,8 +62,10 @@
   <div id="banner"></div>
   <div id="loading" style="display:none">Pulling studio state from Drive…</div>
   <div id="app" style="display:none">
-    <h2>Pipeline</h2>
+    <h2>Pipeline queue</h2>
+    <div class="filters" id="filters"></div>
     <div id="ideas"></div>
+    <div class="sub">Marks (star / hold / pass) are your triage notes, saved in this browser only — agents don't act on them. Click column headers to sort. Manual runs are triggered from the Cowork app (dashboard artifact or Scheduled sidebar), not from this page.</div>
     <h2>Demand calendar (next peaks)</h2>
     <div id="cal"></div>
     <h2>Input health</h2>
@@ -112,6 +123,75 @@ const FIXES = {
   ERROR: 'Scan errored — run trend-scout interactively in Cowork to repair, or check if the site layout changed.',
   THIN: 'Returned less than usual — possibly rate-limited; usually recovers next run. Watch for repeats.'
 };
+
+// ---- Idea marks (localStorage) ----
+const MARKS_KEY = 'studio_idea_marks';
+function getMarks(){ try { return JSON.parse(localStorage.getItem(MARKS_KEY)) || {}; } catch(e) { return {}; } }
+function setMark(id, st){
+  const m = getMarks();
+  if (m[id] === st) delete m[id]; else if (st) m[id] = st; else delete m[id];
+  localStorage.setItem(MARKS_KEY, JSON.stringify(m));
+  renderIdeas();
+}
+let IDEAS = [];
+let sortBy = localStorage.getItem('studio_sort') || 'stage';
+let filterBy = localStorage.getItem('studio_filter') || 'active';
+function setSort(s){ sortBy = s; localStorage.setItem('studio_sort', s); renderIdeas(); }
+function setFilter(f){ filterBy = f; localStorage.setItem('studio_filter', f); renderIdeas(); }
+
+const stageOrderI = { GREENLIT:0, DECISION:1, VALIDATION:2, VIABILITY:3, SHORTLIST:4, WATCH:5, KILLED:6 };
+const markOrder = { STAR:0, HOLD:1, '':2, PASS:3 };
+
+function renderIdeas(){
+  const marks = getMarks();
+  const counts = { all: 0, active: 0, star: 0, pass: 0 };
+  let rows = IDEAS.filter(i => i.stage !== 'KILLED').map(i => ({...i, mark: marks[i.id] || ''}));
+  rows.forEach(r => { counts.all++; if (r.mark === 'STAR') counts.star++; if (r.mark === 'PASS') counts.pass++; else counts.active++; });
+  if (filterBy === 'active') rows = rows.filter(r => r.mark !== 'PASS');
+  if (filterBy === 'star') rows = rows.filter(r => r.mark === 'STAR');
+  if (filterBy === 'pass') rows = rows.filter(r => r.mark === 'PASS');
+  rows.sort((a,b) => {
+    if (sortBy === 'score') return (parseFloat(b.score)||-1) - (parseFloat(a.score)||-1);
+    if (sortBy === 'class') return a.cls.localeCompare(b.cls);
+    if (sortBy === 'updated') return (b.updated||'').localeCompare(a.updated||'');
+    if (sortBy === 'mark') return (markOrder[a.mark]??2) - (markOrder[b.mark]??2);
+    return (stageOrderI[a.stage] ?? 9) - (stageOrderI[b.stage] ?? 9);
+  });
+
+  document.getElementById('filters').innerHTML = [
+    ['active', 'Active (' + counts.active + ')'],
+    ['all', 'All (' + counts.all + ')'],
+    ['star', '★ Starred (' + counts.star + ')'],
+    ['pass', 'Passed (' + counts.pass + ')']
+  ].map(([k, label]) => '<button class="fbtn' + (filterBy === k ? ' on' : '') + '" onclick="setFilter(\'' + k + '\')">' + label + '</button>').join('');
+
+  const arrow = s => sortBy === s ? ' ▾' : '';
+  document.getElementById('ideas').innerHTML = rows.length
+    ? '<table><tr>' +
+      '<th class="sortable" onclick="setSort(\'mark\')">Mark' + arrow('mark') + '</th>' +
+      '<th>Idea</th>' +
+      '<th class="sortable" onclick="setSort(\'class\')">Class' + arrow('class') + '</th>' +
+      '<th class="sortable" onclick="setSort(\'stage\')">Stage' + arrow('stage') + '</th>' +
+      '<th class="sortable" onclick="setSort(\'score\')">Score' + arrow('score') + '</th>' +
+      '<th>Next action</th>' +
+      '<th class="sortable" onclick="setSort(\'updated\')">Updated' + arrow('updated') + '</th></tr>' +
+      rows.map(r => {
+        const idAttr = r.id.replace(/'/g, '');
+        return '<tr class="row' + r.mark + '">' +
+          '<td style="white-space:nowrap">' +
+          '<button class="mark' + (r.mark === 'STAR' ? ' on' : '') + '" title="Star" onclick="setMark(\'' + idAttr + '\',\'STAR\')">★</button>' +
+          '<button class="mark' + (r.mark === 'HOLD' ? ' on' : '') + '" title="Hold" onclick="setMark(\'' + idAttr + '\',\'HOLD\')">⏸</button>' +
+          '<button class="mark' + (r.mark === 'PASS' ? ' on' : '') + '" title="Pass / skip" onclick="setMark(\'' + idAttr + '\',\'PASS\')">✕</button>' +
+          '</td>' +
+          '<td><b>' + esc(r.product) + '</b><div class="muted" style="font-size:11px">' + esc(r.id) + '</div></td>' +
+          '<td>' + esc(r.cls) + '</td>' +
+          '<td><span class="pill ' + esc(r.stage) + '">' + esc(r.stage) + '</span></td>' +
+          '<td>' + esc(r.score) + '</td>' +
+          '<td>' + esc(r.next) + '</td>' +
+          '<td class="muted">' + esc(r.updated) + '</td></tr>';
+      }).join('') + '</table>'
+    : '<div class="muted">Nothing in this view. Ideas appear once the daily scan shortlists something' + (filterBy !== 'all' ? ', or switch filters' : '') + '.</div>';
+}
 
 async function main(){
   const key = getKey();
@@ -177,15 +257,8 @@ async function main(){
     : 'No signal logs found.';
 
   // Ideas
-  const ideas = records(pipeText, 'IDEA');
-  const stageOrder = { GREENLIT:0, DECISION:1, VALIDATION:2, VIABILITY:3, SHORTLIST:4, WATCH:5, KILLED:6 };
-  ideas.sort((a,b) => (stageOrder[a[3]] ?? 9) - (stageOrder[b[3]] ?? 9));
-  document.getElementById('ideas').innerHTML = ideas.length
-    ? '<table><tr><th>Idea</th><th>Class</th><th>Stage</th><th>Score</th><th>Next action</th><th>Updated</th></tr>' +
-      ideas.filter(i => i[3] !== 'KILLED').map(i =>
-        '<tr><td><b>' + esc(i[1]) + '</b></td><td>' + esc(i[2]) + '</td><td><span class="pill ' + esc(i[3]) + '">' + esc(i[3]) + '</span></td><td>' + esc(i[4]) + '</td><td>' + esc(i[5]) + '</td><td class="muted">' + esc(i[6]) + '</td></tr>'
-      ).join('') + '</table>'
-    : '<div class="muted">No ideas in the pipeline yet.</div>';
+  IDEAS = records(pipeText, 'IDEA').map(i => ({ id: i[0]||'', product: i[1]||'', cls: i[2]||'', stage: i[3]||'', score: i[4]||'-', next: i[5]||'', updated: i[6]||'' }));
+  renderIdeas();
 
   // Calendar
   const cal = records(pipeText, 'CAL').map(c => {

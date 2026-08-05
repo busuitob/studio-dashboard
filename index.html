@@ -26,6 +26,11 @@
   .mark.on { opacity: 1; }
   tr.rowPASS td { opacity: .45; }
   tr.rowSTAR td:first-child { border-left: 3px solid #e0a800; }
+  .runbar { background: #fff; border: 1px solid #e3e1dc; border-radius: 8px; padding: 10px 14px; margin: 12px 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn { padding: 5px 12px; border: 1px solid #ccc; border-radius: 6px; background: #fff; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .btn:hover { background: #f0efe9; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  #runmsg { font-size: 12px; color: #205b26; }
   td { padding: 6px 8px; border-bottom: 1px solid #efede8; vertical-align: top; }
   .light { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: baseline; }
   .g { background: #2e9e44; } .y { background: #e0a800; } .r { background: #d43c2a; } .gr { background: #b9b7b1; }
@@ -50,7 +55,7 @@
 </head>
 <body>
 <div class="wrap">
-  <div class="toolbar"><a id="reload">Reload</a><a id="resetkey">Change API key</a></div>
+  <div class="toolbar"><a id="reload">Reload</a><a id="resetkey">Change API key</a><a id="resethook">Set run webhook</a></div>
   <h1>Dropshipping Studio</h1>
   <div class="sub" id="fresh"></div>
   <div id="keyform" style="display:none">
@@ -58,6 +63,13 @@
     <div class="sub">One-time setup. Stored only in this browser (localStorage), never sent anywhere except Google's Drive API.</div>
     <input id="keyinput" type="password" placeholder="AIza...">
     <button id="keysave">Save & load</button>
+  </div>
+  <div class="runbar" id="runbar" style="display:none">
+    <b>Run now:</b>
+    <button class="btn" data-task="studio-daily-scan">Daily scan</button>
+    <button class="btn" data-task="studio-weekly-strategist">Strategist</button>
+    <button class="btn" data-task="studio-friday-evaluation">Friday evaluation</button>
+    <span id="runmsg"></span>
   </div>
   <div id="banner"></div>
   <div id="loading" style="display:none">Pulling studio state from Drive…</div>
@@ -296,6 +308,31 @@ async function main(){
   document.getElementById('loading').style.display = 'none';
   document.getElementById('app').style.display = 'block';
 }
+
+// ---- Run-now via Apps Script webhook (see apps-script.gs) ----
+function initRunbar(){
+  const hook = localStorage.getItem('studio_webhook');
+  const bar = document.getElementById('runbar');
+  bar.style.display = 'flex';
+  const msg = document.getElementById('runmsg');
+  if (!hook) msg.textContent = 'No webhook set — click "Set run webhook" (top right) and paste your Apps Script URL.';
+  bar.querySelectorAll('.btn').forEach(b => b.addEventListener('click', async () => {
+    const url = localStorage.getItem('studio_webhook');
+    if (!url) { msg.textContent = 'No webhook set — click "Set run webhook" first.'; return; }
+    b.disabled = true;
+    msg.textContent = 'Queueing ' + b.dataset.task + '…';
+    try {
+      await fetch(url, { method: 'POST', mode: 'no-cors', body: JSON.stringify({ task: b.dataset.task }) });
+      msg.textContent = b.dataset.task + ' queued — the Cowork dispatcher picks it up within ~30 min while your Claude app is open.';
+    } catch(e) { msg.textContent = 'Request failed: ' + e.message; }
+    setTimeout(() => { b.disabled = false; }, 5000);
+  }));
+}
+document.getElementById('resethook').onclick = () => {
+  const v = prompt('Paste your Apps Script web-app URL (https://script.google.com/macros/s/.../exec):', localStorage.getItem('studio_webhook') || '');
+  if (v !== null) { if (v.trim()) localStorage.setItem('studio_webhook', v.trim()); else localStorage.removeItem('studio_webhook'); location.reload(); }
+};
+initRunbar();
 
 document.getElementById('keysave').onclick = () => {
   const v = document.getElementById('keyinput').value.trim();

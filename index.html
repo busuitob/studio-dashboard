@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dropshipping Studio Pipeline</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fafaf8; color: #1a1a1a; font: 14px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 24px 16px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  h2 { font-size: 15px; margin: 22px 0 8px; border-bottom: 1px solid #e3e1dc; padding-bottom: 4px; }
+  .sub { color: #6b6b66; font-size: 12px; margin-bottom: 10px; }
+  .banner { border-radius: 8px; padding: 10px 14px; margin: 12px 0; font-weight: 600; }
+  .banner.red { background: #fdecea; color: #8f1f14; border: 1px solid #f2b8b0; }
+  .banner.ok { background: #eef6ee; color: #205b26; border: 1px solid #cfe6cf; font-weight: 400; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: #6b6b66; font-weight: 600; padding: 6px 8px; border-bottom: 1px solid #e3e1dc; }
+  td { padding: 6px 8px; border-bottom: 1px solid #efede8; vertical-align: top; }
+  .light { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: baseline; }
+  .g { background: #2e9e44; } .y { background: #e0a800; } .r { background: #d43c2a; } .gr { background: #b9b7b1; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+  .pill.SHORTLIST { background: #e8f0fe; color: #1a4fa0; }
+  .pill.VIABILITY { background: #fef3e0; color: #8a5a00; }
+  .pill.VALIDATION { background: #f3e8fd; color: #6d28a8; }
+  .pill.DECISION { background: #fde8f2; color: #a8286d; }
+  .pill.GREENLIT { background: #e2f5e5; color: #1c6b2a; }
+  .pill.WATCH { background: #f0f0ec; color: #55554f; }
+  .pill.KILLED { background: #fdecea; color: #8f1f14; }
+  .muted { color: #8a8a84; }
+  .err { background: #fdecea; border: 1px solid #f2b8b0; border-radius: 8px; padding: 12px; margin: 12px 0; }
+  .fix { font-size: 12px; color: #8f1f14; }
+  #loading { padding: 30px 0; color: #6b6b66; }
+  #keyform { background: #fff; border: 1px solid #e3e1dc; border-radius: 8px; padding: 16px; margin: 20px 0; }
+  #keyform input { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 13px; margin: 8px 0; }
+  #keyform button { padding: 8px 16px; border: 0; border-radius: 6px; background: #1a1a1a; color: #fff; font-weight: 600; cursor: pointer; }
+  .toolbar { float: right; font-size: 12px; }
+  .toolbar a { color: #6b6b66; cursor: pointer; text-decoration: underline; margin-left: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="toolbar"><a id="reload">Reload</a><a id="resetkey">Change API key</a></div>
+  <h1>Dropshipping Studio</h1>
+  <div class="sub" id="fresh"></div>
+  <div id="keyform" style="display:none">
+    <b>Google API key required</b>
+    <div class="sub">One-time setup. Stored only in this browser (localStorage), never sent anywhere except Google's Drive API.</div>
+    <input id="keyinput" type="password" placeholder="AIza...">
+    <button id="keysave">Save & load</button>
+  </div>
+  <div id="banner"></div>
+  <div id="loading" style="display:none">Pulling studio state from Drive…</div>
+  <div id="app" style="display:none">
+    <h2>Pipeline</h2>
+    <div id="ideas"></div>
+    <h2>Demand calendar (next peaks)</h2>
+    <div id="cal"></div>
+    <h2>Input health</h2>
+    <div id="health"></div>
+    <h2>Run history (last 10 weekdays)</h2>
+    <div id="runs"></div>
+    <div class="sub" id="killcount" style="margin-top:14px"></div>
+  </div>
+</div>
+<script>
+const FOLDER = '1U9vzgv8eRm8q6GxumbE3AGAcpsqIG18S';
+const API = 'https://www.googleapis.com/drive/v3';
+
+function getKey(){
+  const p = new URLSearchParams(location.search).get('key');
+  if (p) { localStorage.setItem('gapi_key', p); history.replaceState(null, '', location.pathname); }
+  return localStorage.getItem('gapi_key');
+}
+
+async function gfetch(url){
+  const r = await fetch(url);
+  if (!r.ok) {
+    let msg = 'HTTP ' + r.status;
+    try { msg = (await r.json()).error.message; } catch(e){}
+    throw new Error(msg);
+  }
+  return r;
+}
+
+async function listFiles(key, namePart){
+  const q = encodeURIComponent("'" + FOLDER + "' in parents and name contains '" + namePart + "' and trashed = false");
+  const url = API + '/files?q=' + q + '&orderBy=createdTime+desc&pageSize=40&fields=files(id,name,createdTime)&key=' + key;
+  const j = await (await gfetch(url)).json();
+  return (j.files || []).map(f => ({ id: f.id, title: f.name, createdTime: f.createdTime }));
+}
+
+async function readDoc(key, id){
+  const url = API + '/files/' + id + '/export?mimeType=text%2Fplain&key=' + key;
+  try { return (await (await gfetch(url)).text()).replace(/^﻿/, ''); }
+  catch(e) { return ''; }
+}
+
+// Parser tolerates both clean text (API export) and escaped text
+function norm(t){ return (t||'').replace(/\\([#=*_\-])/g, '$1').split('\n').map(s=>s.trim()).filter(Boolean); }
+function records(text, tag){
+  return norm(text).filter(l => l.startsWith(tag + ' |') || l.startsWith(tag + '|'))
+    .map(l => l.split('|').map(c => c.trim()).slice(1));
+}
+function esc(s){ const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+function titleDate(t){ const m = (t||'').match(/(\d{4}-\d{2}-\d{2})/); return m ? m[1] : null; }
+function daysAgo(iso){ return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000); }
+
+const FIXES = {
+  BLOCKED: 'Source blocking automated access — re-run the scout interactively in Cowork to adapt.',
+  ERROR: 'Scan errored — run trend-scout interactively in Cowork to repair, or check if the site layout changed.',
+  THIN: 'Returned less than usual — possibly rate-limited; usually recovers next run. Watch for repeats.'
+};
+
+async function main(){
+  const key = getKey();
+  if (!key) { document.getElementById('keyform').style.display = 'block'; return; }
+  document.getElementById('keyform').style.display = 'none';
+  document.getElementById('loading').style.display = 'block';
+  document.getElementById('app').style.display = 'none';
+
+  const [dailies, pipes] = await Promise.all([listFiles(key, 'studio-daily'), listFiles(key, 'studio-pipeline')]);
+  const toRead = dailies.slice(0, 8);
+  const texts = await Promise.all(toRead.map(f => readDoc(key, f.id)));
+  const pipeText = pipes.length ? await readDoc(key, pipes[0].id) : '';
+  const dailyTexts = toRead.map((meta, i) => ({ meta, text: texts[i] }));
+
+  // Source health
+  const perSource = {};
+  for (const d of dailyTexts) {
+    const date = titleDate(d.meta.title) || (d.meta.createdTime||'').slice(0,10);
+    for (const r of records(d.text, 'SRC')) {
+      const [name, status, items, baseline, reason] = r;
+      if (!name || name === 'bootstrap') continue;
+      if (!perSource[name]) perSource[name] = { latest: {status, items, baseline, reason, date}, fails: 0, lastOk: null, counting: true };
+      const s = perSource[name];
+      const bad = (status === 'BLOCKED' || status === 'ERROR');
+      if (s.counting) { if (bad) s.fails++; else s.counting = false; }
+      if (!s.lastOk && status === 'OK') s.lastOk = date;
+    }
+  }
+
+  // Run history
+  const runDates = new Set(dailies.map(f => titleDate(f.title)).filter(Boolean));
+  const days = []; let dt = new Date(); let missedRecent = 0; let counted = 0; let stillConsecutive = true;
+  while (days.length < 10) {
+    const dow = dt.getDay();
+    if (dow !== 0 && dow !== 6) {
+      const iso = dt.toISOString().slice(0,10);
+      const ran = runDates.has(iso);
+      days.push({ iso, ran });
+      if (counted < 5) { if (!ran && stillConsecutive) missedRecent++; else if (ran) stillConsecutive = false; counted++; }
+    }
+    dt.setDate(dt.getDate() - 1);
+  }
+  const bootstrapOnly = dailies.length <= 1;
+
+  // Banner
+  const redSources = Object.entries(perSource).filter(([,s]) => s.latest.status === 'BLOCKED' || s.latest.status === 'ERROR');
+  const bannerEl = document.getElementById('banner');
+  if (!bootstrapOnly && (redSources.length || missedRecent >= 2)) {
+    const parts = [];
+    if (redSources.length) parts.push(redSources.length + ' source(s) down: ' + redSources.map(([n]) => n).join(', '));
+    if (missedRecent >= 2) parts.push('daily scan missed ' + missedRecent + ' consecutive weekday runs');
+    bannerEl.innerHTML = '<div class="banner red">DEGRADED INPUT — ' + esc(parts.join(' · ')) + '. Treat this week\'s signals and the Friday memo with caution until fixed.</div>';
+  } else if (bootstrapOnly) {
+    bannerEl.innerHTML = '<div class="banner ok">System initialized — first scheduled scan pending.</div>';
+  } else {
+    bannerEl.innerHTML = '<div class="banner ok">Inputs healthy.</div>';
+  }
+
+  // Freshness
+  const newest = dailyTexts[0];
+  document.getElementById('fresh').textContent = newest
+    ? 'Signal log freshness: ' + (titleDate(newest.meta.title) || '?') + ' (' + daysAgo(newest.meta.createdTime) + 'd ago) · ' + dailies.length + ' log files · pipeline snapshot: ' + (pipes.length ? titleDate(pipes[0].title) : 'none')
+    : 'No signal logs found.';
+
+  // Ideas
+  const ideas = records(pipeText, 'IDEA');
+  const stageOrder = { GREENLIT:0, DECISION:1, VALIDATION:2, VIABILITY:3, SHORTLIST:4, WATCH:5, KILLED:6 };
+  ideas.sort((a,b) => (stageOrder[a[3]] ?? 9) - (stageOrder[b[3]] ?? 9));
+  document.getElementById('ideas').innerHTML = ideas.length
+    ? '<table><tr><th>Idea</th><th>Class</th><th>Stage</th><th>Score</th><th>Next action</th><th>Updated</th></tr>' +
+      ideas.filter(i => i[3] !== 'KILLED').map(i =>
+        '<tr><td><b>' + esc(i[1]) + '</b></td><td>' + esc(i[2]) + '</td><td><span class="pill ' + esc(i[3]) + '">' + esc(i[3]) + '</span></td><td>' + esc(i[4]) + '</td><td>' + esc(i[5]) + '</td><td class="muted">' + esc(i[6]) + '</td></tr>'
+      ).join('') + '</table>'
+    : '<div class="muted">No ideas in the pipeline yet.</div>';
+
+  // Calendar
+  const cal = records(pipeText, 'CAL').map(c => {
+    const peak = new Date(c[1]); const wks = Math.round((peak - Date.now()) / (7*86400000));
+    return { ev: c[0], peak: c[1], open: c[2], close: c[3], angles: c[4], wks };
+  }).filter(c => c.wks > -2).sort((a,b) => a.wks - b.wks);
+  document.getElementById('cal').innerHTML = cal.length
+    ? '<table><tr><th>Event</th><th>Peak</th><th>Weeks out</th><th>Launch window</th><th>Angles</th></tr>' +
+      cal.map(c => {
+        const inWindow = c.wks >= 4 && c.wks <= 12;
+        return '<tr><td><b>' + esc(c.ev) + '</b></td><td>' + esc(c.peak) + '</td><td>' + (inWindow ? '<b>' + c.wks + ' — window open</b>' : c.wks) + '</td><td class="muted">' + esc(c.open) + ' → ' + esc(c.close) + '</td><td class="muted">' + esc(c.angles) + '</td></tr>';
+      }).join('') + '</table>'
+    : '<div class="muted">No calendar entries.</div>';
+
+  // Health
+  const hRows = Object.entries(perSource).map(([name, s]) => {
+    const st = s.latest.status;
+    const cls = st === 'OK' ? 'g' : st === 'THIN' ? 'y' : 'r';
+    const fix = st === 'OK' ? '' : '<div class="fix">' + esc((s.latest.reason && s.latest.reason !== '-' ? s.latest.reason + ' — ' : '') + (FIXES[st] || '')) + '</div>';
+    const failNote = s.fails >= 3 ? ' <b>(' + s.fails + ' consecutive fails)</b>' : '';
+    return '<tr><td><span class="light ' + cls + '"></span><b>' + esc(name) + '</b></td><td>' + esc(st) + failNote + '</td><td>' + esc(s.latest.items) + (s.latest.baseline && s.latest.baseline !== '-' ? ' <span class="muted">/ baseline ' + esc(s.latest.baseline) + '</span>' : '') + '</td><td>' + esc(s.lastOk || '—') + '</td><td>' + (fix || '<span class="muted">—</span>') + '</td></tr>';
+  });
+  document.getElementById('health').innerHTML = hRows.length
+    ? '<table><tr><th>Source</th><th>Status</th><th>Items</th><th>Last OK</th><th>Fix</th></tr>' + hRows.join('') + '</table>'
+    : '<div class="muted">No source-health records yet — populates after the first scheduled scan.</div>';
+
+  // Run strip
+  document.getElementById('runs').innerHTML = days.reverse().map(d =>
+    '<span title="' + d.iso + '" class="light ' + (d.ran ? 'g' : 'gr') + '" style="margin-right:3px"></span>').join('') +
+    ' <span class="muted" style="font-size:12px">grey = no scan that weekday</span>';
+
+  const kills = records(pipeText, 'KILL');
+  document.getElementById('killcount').textContent = 'Kill log: ' + kills.length + ' ideas killed to date. A high kill rate is the system working.';
+
+  document.getElementById('loading').style.display = 'none';
+  document.getElementById('app').style.display = 'block';
+}
+
+document.getElementById('keysave').onclick = () => {
+  const v = document.getElementById('keyinput').value.trim();
+  if (v) { localStorage.setItem('gapi_key', v); run(); }
+};
+document.getElementById('resetkey').onclick = () => { localStorage.removeItem('gapi_key'); location.reload(); };
+document.getElementById('reload').onclick = () => run();
+
+function run(){
+  main().catch(e => {
+    document.getElementById('loading').style.display = 'none';
+    document.getElementById('banner').innerHTML = '<div class="err"><b>Could not load studio state.</b><br>' + esc(e.message) +
+      '<br><span class="muted">Checks: (1) API key valid and Drive API enabled on its project, (2) the Claude/Dropshipping-Studio folder is shared as "Anyone with the link — Viewer", (3) key referrer restriction includes this domain.</span></div>';
+  });
+}
+run();
+</script>
+</body>
+</html>
